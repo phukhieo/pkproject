@@ -1,0 +1,632 @@
+<script>
+const SESSION_KEY = 'phukhiao_project_session';
+
+let appState = {
+  settings: {},
+  menus: [],
+  departments: [],
+  dashboard: {},
+  currentSection: 'dashboard',
+  cache: {},
+  filters: {}
+};
+let currentUser = null;
+
+document.addEventListener('DOMContentLoaded', initAuth);
+
+function initAuth() {
+  document.getElementById('manualLoginForm').addEventListener('submit', handleManualLogin);
+  document.getElementById('sidebarToggle').addEventListener('click', () => document.getElementById('sidebar').classList.toggle('open'));
+  const cached = getCachedSession();
+  if (cached) {
+    currentUser = cached;
+    bootstrapApp();
+    return;
+  }
+  showLoginStatus('กำลังตรวจสอบบัญชี Google...');
+  if (BOOTSTRAP_USER_EMAIL) {
+    google.script.run
+      .withSuccessHandler((res) => {
+        if (res && res.success) {
+          saveSession(res.user);
+          showToast('success', res.message || 'เข้าสู่ระบบอัตโนมัติสำเร็จ');
+          bootstrapApp();
+        } else {
+          showManualLogin(res && res.message);
+        }
+      })
+      .withFailureHandler((err) => showManualLogin(err.message))
+      .loginByEmail(BOOTSTRAP_USER_EMAIL);
+  } else {
+    showManualLogin('ไม่พบผู้ใช้ในระบบ กรุณาเข้าสู่ระบบด้วยชื่อผู้ใช้และรหัสผ่าน');
+  }
+}
+
+function getCachedSession() {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const user = JSON.parse(raw);
+    if (!user.expiresAt || Number(user.expiresAt) < Date.now()) {
+      localStorage.removeItem(SESSION_KEY);
+      showToast('warning', 'Session หมดอายุ กรุณาเข้าสู่ระบบใหม่');
+      return null;
+    }
+    return user;
+  } catch (err) {
+    localStorage.removeItem(SESSION_KEY);
+    return null;
+  }
+}
+
+function saveSession(user) {
+  currentUser = user;
+  localStorage.setItem(SESSION_KEY, JSON.stringify({
+    userId: user.userId,
+    fullName: user.fullName,
+    UserName: user.UserName,
+    email: user.email,
+    role: user.role,
+    departmentId: user.departmentId,
+    departmentName: user.departmentName,
+    position: user.position,
+    expiresAt: user.expiresAt,
+    sessionToken: user.sessionToken
+  }));
+}
+
+function logout() {
+  localStorage.removeItem(SESSION_KEY);
+  currentUser = null;
+  document.getElementById('appView').classList.add('hidden');
+  document.getElementById('loginView').classList.remove('hidden');
+  showManualLogin('');
+}
+
+function handleManualLogin(event) {
+  event.preventDefault();
+  const username = document.getElementById('loginUsername').value.trim();
+  const password = document.getElementById('loginPassword').value.trim();
+  showLoading('กำลังเข้าสู่ระบบ...');
+  google.script.run
+    .withSuccessHandler((res) => {
+      hideLoading();
+      if (!res || !res.success) {
+        showToast('error', res && res.message ? res.message : 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
+        return;
+      }
+      saveSession(res.user);
+      bootstrapApp();
+    })
+    .withFailureHandler((err) => {
+      hideLoading();
+      showToast('error', err.message || 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
+    })
+    .loginByUserNamePassword(username, password);
+}
+
+function bootstrapApp() {
+  showLoading('กำลังโหลดข้อมูลระบบ...');
+  callServer('getInitialData', {})
+    .then((res) => {
+      hideLoading();
+      appState.settings = res.settings || {};
+      appState.menus = res.menus || [];
+      appState.departments = res.departments || [];
+      appState.dashboard = res.dashboard || {};
+      currentUser = Object.assign({}, currentUser, res.user || {});
+      document.getElementById('loginView').classList.add('hidden');
+      document.getElementById('appView').classList.remove('hidden');
+      renderSidebar();
+      renderUserChip();
+      navigate('dashboard');
+    })
+    .catch((err) => {
+      hideLoading();
+      showToast('error', err.message || 'Session หมดอายุ กรุณาเข้าสู่ระบบใหม่');
+      logout();
+    });
+}
+
+function navigate(sectionName) {
+  appState.currentSection = sectionName;
+  document.getElementById('sidebar').classList.remove('open');
+  const menu = (appState.menus || []).find(item => item.key === sectionName);
+  document.getElementById('breadcrumb').textContent = menu ? menu.label : sectionName;
+  document.getElementById('heroTitle').textContent = menu ? menu.label : 'ระบบบริหารโครงการ โรงเรียนภูเขียว';
+  document.getElementById('heroSubtitle').textContent = getSectionSubtitle(sectionName);
+  renderSidebar();
+  const renderers = {
+    dashboard: renderDashboard,
+    projects: renderProjects,
+    activityRequests: renderActivityRequests,
+    travelRequests: renderTravelRequests,
+    reports: renderReports,
+    approvals: renderApprovals,
+    paperTracking: renderPaperTracking,
+    information: renderInformation,
+    regulations: renderRegulations,
+    users: renderUsers,
+    plans: renderPlans,
+    settings: renderSettings
+  };
+  (renderers[sectionName] || renderDashboard)();
+  if (window.lucide) lucide.createIcons();
+}
+
+function renderSidebar() {
+  const nav = (appState.menus || []).map(menu => `
+    <button class="nav-item ${appState.currentSection === menu.key ? 'active' : ''}" type="button" onclick="navigate('${menu.key}')">
+      <i data-lucide="${menu.icon}"></i><span>${escapeHtml(menu.label)}</span>
+    </button>
+  `).join('');
+  document.getElementById('sidebar').innerHTML = `
+    <div class="sidebar-brand">
+      <div class="brand-mark">ภข</div>
+      <div><strong>โรงเรียนภูเขียว</strong><span>งานนโยบายและแผน</span></div>
+    </div>
+    <nav class="nav-list">${nav}</nav>
+  `;
+  if (window.lucide) lucide.createIcons();
+}
+
+function renderUserChip() {
+  document.getElementById('userChip').innerHTML = `<strong>${escapeHtml(currentUser.fullName || '')}</strong><span>${escapeHtml(currentUser.role || '')} · ${escapeHtml(currentUser.departmentName || '')}</span>`;
+}
+
+function renderDashboard() {
+  callServer('getDashboardByRole', {}).then((res) => {
+    appState.dashboard = res;
+    const cards = [
+      ['จำนวนโครงการทั้งหมด', res.totalProjects || 0],
+      ['งบประมาณรวมตามแผน', formatMoney(res.totalBudget || 0)],
+      ['งบที่ใช้ไปแล้ว', formatMoney(res.usedBudget || 0)],
+      ['งบคงเหลือ', formatMoney(res.remainingBudget || 0)],
+      ['PDF พร้อมดาวน์โหลด', res.pdfReady || 0],
+      ['รอหัวหน้ากลุ่ม', res.pendingGroup || 0],
+      ['รองานแผน', res.pendingPlan || 0],
+      ['รอตัดงบ', res.pendingDeduct || 0],
+      ['รายงานรอรับทราบ', res.pendingReports || 0],
+      ['ยังไม่อัปโหลดฉบับลงนาม', res.pendingSignedScan || 0]
+    ];
+    document.getElementById('heroActions').innerHTML = getDashboardActions();
+    setContent(`
+      <div class="grid summary-grid">${cards.map(([label, value]) => `<article class="card summary-card"><span>${label}</span><strong>${value}</strong></article>`).join('')}</div>
+      <div class="grid two-col" style="margin-top:16px">
+        <section class="card">
+          <h3>งานที่รอดำเนินการ</h3>
+          ${renderTable(res.pendingTasks || [], [
+            ['type', 'ประเภท'], ['title', 'เรื่อง'], ['departmentName', 'กลุ่มงาน'], ['status', 'สถานะ']
+          ], { statusBadges: true })}
+        </section>
+        <section class="card">
+          <h3>ติดตามเอกสารกระดาษ</h3>
+          ${renderTable(res.paperTasks || [], [
+            ['type', 'ประเภท'], ['title', 'เรื่อง'], ['paperStatus', 'สถานะกระดาษ']
+          ], { statusBadges: true })}
+        </section>
+      </div>
+    `);
+  }).catch(showError);
+}
+
+function getDashboardActions() {
+  if (!currentUser) return '';
+  if (currentUser.role === 'PROJECT_OWNER') {
+    return `
+      <button class="btn primary" onclick="navigate('activityRequests')"><i data-lucide="file-plus"></i>สร้างคำขอ นผ.ภข.03</button>
+      <button class="btn success" onclick="navigate('travelRequests')"><i data-lucide="map"></i>ขอไปราชการ นผ.ภข.06</button>
+      <button class="btn warning" onclick="navigate('reports')"><i data-lucide="clipboard-check"></i>รายงานผล นผ.ภข.04</button>
+    `;
+  }
+  if (['ADMIN', 'PLAN', 'GROUP_HEAD'].includes(currentUser.role)) {
+    return `<button class="btn primary" onclick="navigate('approvals')"><i data-lucide="badge-check"></i>เปิดส่วนอนุมัติ</button>`;
+  }
+  return `<button class="btn ghost" onclick="navigate('information')"><i data-lucide="bar-chart-3"></i>ดูข้อมูลสารสนเทศ</button>`;
+}
+
+function renderProjects() {
+  loadAndRenderList('getProjects', 'โครงการ', [
+    ['projectCode', 'รหัสโครงการ'], ['projectName', 'ชื่อโครงการ'], ['departmentName', 'กลุ่มงาน'],
+    ['approvedBudget', 'งบอนุมัติ', 'money'], ['usedBudget', 'ใช้แล้ว', 'money'], ['remainingBudget', 'คงเหลือ', 'money'], ['status', 'สถานะ']
+  ], getProjectToolbar());
+}
+
+function getProjectToolbar() {
+  return ['ADMIN', 'PLAN'].includes(currentUser.role)
+    ? `<button class="btn primary" onclick="openProjectForm()"><i data-lucide="plus"></i>เพิ่มโครงการ</button>`
+    : '';
+}
+
+function renderActivityRequests() {
+  loadAndRenderList('getActivityRequests', 'คำขออนุมัติดำเนินโครงการ นผ.ภข.03', [
+    ['requestNo', 'เลขที่'], ['activityName', 'กิจกรรม'], ['projectName', 'โครงการ'], ['requesterName', 'ผู้ขอ'],
+    ['requestedAmount', 'ยอดขอ', 'money'], ['status', 'สถานะ'], ['paperStatus', 'เอกสารกระดาษ']
+  ], `<button class="btn primary" onclick="openActivityForm()"><i data-lucide="plus"></i>สร้างคำขอ นผ.ภข.03</button>`);
+}
+
+function renderTravelRequests() {
+  loadAndRenderList('getTravelRequests', 'คำขออนุญาตไปราชการ นผ.ภข.06', [
+    ['travelNo', 'เลขที่'], ['subject', 'เรื่อง'], ['destination', 'สถานที่'], ['requesterName', 'ผู้ขอ'],
+    ['requestedAmount', 'ยอดขอ', 'money'], ['status', 'สถานะ'], ['paperStatus', 'เอกสารกระดาษ']
+  ], `<button class="btn primary" onclick="openTravelForm()"><i data-lucide="plus"></i>สร้างคำขอ นผ.ภข.06</button>`);
+}
+
+function renderReports() {
+  loadAndRenderList('getProjectReports', 'รายงานผลการดำเนินโครงการ นผ.ภข.04', [
+    ['reportNo', 'เลขที่'], ['projectName', 'โครงการ'], ['reporterName', 'ผู้รายงาน'],
+    ['actualPaid', 'จ่ายจริง', 'money'], ['evaluationLevel', 'ระดับ'], ['status', 'สถานะ'], ['paperStatus', 'เอกสารกระดาษ']
+  ], `<button class="btn primary" onclick="openReportForm()"><i data-lucide="plus"></i>รายงานผล นผ.ภข.04</button>`);
+}
+
+function renderApprovals() {
+  callServer('getPendingTasks', {}).then((res) => {
+    const tabs = [
+      ['GROUP_REVIEW', 'รอหัวหน้ากลุ่มอนุมัติ'],
+      ['PLAN_REVIEW', 'รองานนโยบายและแผนตรวจสอบ'],
+      ['GROUP_APPROVED', 'รองานนโยบายและแผนตัดงบ'],
+      ['OWNER_SUBMITTED', 'รายงานผลรองานงบประมาณ'],
+      ['BUDGET_ACTUAL_RECORDED', 'รายงานผลรอหัวหน้ากลุ่มรับทราบ'],
+      ['GROUP_ACK', 'รายงานผลรองานนโยบายและแผนรับทราบ']
+    ];
+    const active = appState.filters.approvalTab || tabs[0][0];
+    const rows = (res.tasks || []).filter(item => item.status === active);
+    setContent(`
+      <div class="tabs">${tabs.map(([key, label]) => `<button class="tab ${active === key ? 'active' : ''}" onclick="appState.filters.approvalTab='${key}';renderApprovals()">${label}</button>`).join('')}</div>
+      <section class="card">
+        <div class="toolbar"><input class="grow" placeholder="ค้นหา" oninput="filterCurrentTable(this.value)"></div>
+        ${renderTable(rows, [['type','ประเภท'], ['title','เรื่อง'], ['departmentName','กลุ่มงาน'], ['amount','ยอดเงิน','money'], ['status','สถานะ'], ['actions','ดำเนินการ']], { statusBadges: true, actions: approvalActions })}
+      </section>
+    `);
+  }).catch(showError);
+}
+
+function renderPaperTracking() {
+  loadAndRenderList('getPaperTrackingList', 'ติดตามเอกสารกระดาษ', [
+    ['type', 'ประเภท'], ['title', 'เรื่อง'], ['ownerName', 'เจ้าของเรื่อง'], ['paperStatus', 'สถานะกระดาษ'], ['pdfUrl', 'PDF'], ['signedScanUrl', 'ไฟล์สแกน']
+  ], '');
+}
+
+function renderInformation() {
+  loadAndRenderList('getInformationRows', 'ข้อมูลสารสนเทศ', [
+    ['projectCode', 'รหัสโครงการ'], ['projectName', 'ชื่อโครงการ'], ['departmentName', 'กลุ่มงาน'], ['ownerName', 'ผู้รับผิดชอบ'],
+    ['approvedBudget', 'งบอนุมัติ', 'money'], ['usedBudget', 'ใช้แล้ว', 'money'], ['remainingBudget', 'คงเหลือ', 'money'], ['status', 'สถานะ']
+  ], '');
+}
+
+function renderUsers() {
+  loadAndRenderList('getUsers', 'จัดการผู้ใช้', [
+    ['fullName', 'ชื่อ-สกุล'], ['UserName', 'UserName'], ['position', 'ตำแหน่ง'], ['departmentName', 'กลุ่มงาน'], ['role', 'Role'], ['isActive', 'Active']
+  ], `<button class="btn primary" onclick="openUserForm()"><i data-lucide="user-plus"></i>เพิ่มผู้ใช้</button>`);
+}
+
+function renderRegulations() {
+  callServer('getRegulationFiles', {}).then((res) => {
+    const cards = (res.files || []).map(file => `
+      <article class="card">
+        <h3>${escapeHtml(file.title)}</h3>
+        <p><span class="status-badge">${escapeHtml(file.category || 'เอกสาร')}</span></p>
+        <p>${escapeHtml(file.description || '')}</p>
+        <div class="toolbar">
+          ${file.fileUrl ? `<a class="btn ghost" href="${file.fileUrl}" target="_blank">เปิดไฟล์</a>` : ''}
+          ${file.downloadUrl ? `<a class="btn primary" href="${file.downloadUrl}" target="_blank">ดาวน์โหลด</a>` : ''}
+          ${file.fileUrl ? `<button class="btn ghost" onclick="copyText('${file.fileUrl}')">คัดลอกลิงก์</button>` : ''}
+        </div>
+      </article>
+    `).join('');
+    setContent(`<div class="toolbar">${['ADMIN','PLAN'].includes(currentUser.role) ? '<button class="btn primary" onclick="openRegulationForm()">เพิ่มไฟล์</button>' : ''}</div><div class="grid summary-grid">${cards || emptyState('ยังไม่มีไฟล์')}</div>`);
+  }).catch(showError);
+}
+
+function renderPlans() { setContent(`<section class="card"><h3>แผนปฏิบัติการประจำปี</h3><p>ใช้เมนูโครงการเพื่อกำหนดแผนและงบประมาณโครงการในระยะแรก</p></section>`); }
+function renderSettings() { setContent(`<section class="card"><h3>ตั้งค่าระบบ</h3><p>ปีงบประมาณปัจจุบัน: ${escapeHtml(appState.settings.currentFiscalYear || '')}</p></section>`); }
+
+function loadAndRenderList(functionName, title, columns, toolbarHtml) {
+  showLoading('กำลังโหลดข้อมูล...');
+  callServer(functionName, {}).then((res) => {
+    hideLoading();
+    const rows = res.rows || res.projects || res.requests || res.reports || res.users || res.files || [];
+    setContent(`
+      <section class="card">
+        <div class="toolbar">
+          <input class="grow" placeholder="ค้นหา ${escapeHtml(title)}" oninput="filterCurrentTable(this.value)">
+          ${toolbarHtml || ''}
+        </div>
+        ${renderTable(rows, columns, { statusBadges: true, actions: fileActions })}
+      </section>
+    `);
+  }).catch((err) => { hideLoading(); showError(err); });
+}
+
+function renderTable(rows, columns, options) {
+  options = options || {};
+  if (!rows || rows.length === 0) return emptyState('ยังไม่มีข้อมูล');
+  const headers = columns.map(col => `<th>${col[1]}</th>`).join('');
+  const body = rows.map(row => `<tr>${columns.map(col => `<td>${renderCell(row, col, options)}</td>`).join('')}</tr>`).join('');
+  return `<div class="table-wrap"><table data-filterable="true"><thead><tr>${headers}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+function renderCell(row, col, options) {
+  const key = col[0];
+  if (key === 'actions') return options.actions ? options.actions(row) : '';
+  const value = row[key] || '';
+  if (col[2] === 'money') return formatMoney(value);
+  if (options.statusBadges && /status/i.test(key)) return `<span class="status-badge ${statusClass(value)}">${escapeHtml(value || '-')}</span>`;
+  if (/Url$/i.test(key)) return value ? `<a class="btn ghost" href="${value}" target="_blank">เปิดไฟล์</a>` : '-';
+  return escapeHtml(value);
+}
+
+function fileActions(row) {
+  const buttons = [];
+  if (row.pdfUrl) buttons.push(`<a class="btn ghost" href="${row.pdfUrl}" target="_blank">เปิด PDF</a>`);
+  if (row.downloadUrl) buttons.push(`<a class="btn primary" href="${row.downloadUrl}" target="_blank">ดาวน์โหลด</a>`);
+  if (row.pdfUrl || row.fileUrl) buttons.push(`<button class="btn ghost" onclick="copyText('${row.pdfUrl || row.fileUrl}')">คัดลอกลิงก์</button>`);
+  if (['PDF_READY','REPORT_PDF_READY','PAPER_PROCESSING','PAPER_COMPLETED'].includes(row.status) || ['PDF_READY','PAPER_PROCESSING','PAPER_COMPLETED'].includes(row.paperStatus)) {
+    buttons.push(`<button class="btn success" onclick="openSignedScanForm('${row.refType || row.type || ''}','${row.refId || row.requestId || row.travelId || row.reportId || ''}')">อัปโหลดสแกน</button>`);
+  }
+  return `<div class="toolbar">${buttons.join('')}</div>`;
+}
+
+function approvalActions(row) {
+  return `<div class="toolbar">
+    <button class="btn success" onclick="processApproval('${row.type}','${row.id}','${row.status}','approve')">อนุมัติ/รับทราบ</button>
+    <button class="btn warning" onclick="processApproval('${row.type}','${row.id}','${row.status}','return')">ส่งกลับแก้ไข</button>
+  </div>`;
+}
+
+function openProjectForm() {
+  openModal('เพิ่มโครงการ', `
+    <form id="projectForm" class="form-grid">
+      <label><span>รหัสโครงการ</span><input name="projectCode" required></label>
+      <label><span>ชื่อโครงการ</span><input name="projectName" required></label>
+      <label><span>กลุ่มงาน</span>${departmentSelect()}</label>
+      <label><span>ผู้รับผิดชอบ (userId)</span><input name="ownerUserId" required></label>
+      <label><span>งบประมาณอนุมัติ</span><input name="approvedBudget" type="number" min="0" required></label>
+      <label><span>ลักษณะโครงการ</span><select name="projectType"><option>โครงการใหม่</option><option>โครงการต่อเนื่อง</option></select></label>
+      <label class="full"><span>ยุทธศาสตร์/นโยบาย/มาตรฐาน</span><input name="strategyNo" placeholder="เช่น ยุทธศาสตร์ที่ 1"></label>
+      <button class="btn primary full" type="submit">บันทึกโครงการ</button>
+    </form>
+  `);
+  bindForm('projectForm', 'createProject', renderProjects);
+}
+
+function openActivityForm() {
+  callServer('getProjects', {}).then((res) => {
+    const options = (res.projects || []).map(p => `<option value="${p.projectId}">${escapeHtml(p.projectCode)} - ${escapeHtml(p.projectName)} (คงเหลือ ${formatMoney(p.remainingBudget)})</option>`).join('');
+    openModal('สร้างคำขอ นผ.ภข.03', `
+      <form id="activityForm" class="form-grid">
+        <label class="full"><span>เลือกโครงการ</span><select name="projectId" required><option value="">เลือกโครงการ</option>${options}</select></label>
+        <label><span>ชื่อกิจกรรม</span><input name="activityName" required></label>
+        <label><span>ช่วงเดือน</span><input name="activityMonth"></label>
+        <label><span>วันที่ดำเนินการ</span><input name="activityDate" type="date"></label>
+        <label><span>ยอดขออนุมัติ</span><input name="requestedAmount" type="number" min="0" required></label>
+        <label class="full"><span>รายการค่าใช้จ่าย (หนึ่งบรรทัดต่อหนึ่งรายการ: ชื่อ,ราคา,จำนวน,หน่วย)</span><textarea name="itemsText" required placeholder="กระดาษ A4,120,5,รีม"></textarea></label>
+        <button class="btn primary full" type="submit">บันทึกคำขอ</button>
+      </form>
+    `);
+    bindForm('activityForm', 'createActivityRequest', renderActivityRequests, normalizeItemsPayload);
+  }).catch(showError);
+}
+
+function openTravelForm() {
+  callServer('getProjects', {}).then((res) => {
+    const options = (res.projects || []).map(p => `<option value="${p.projectId}">${escapeHtml(p.projectCode)} - ${escapeHtml(p.projectName)}</option>`).join('');
+    openModal('สร้างคำขอไปราชการ นผ.ภข.06', `
+      <form id="travelForm" class="form-grid">
+        <label class="full"><span>โครงการในแผน</span><select name="projectId" required>${options}</select></label>
+        <label class="full"><span>เรื่อง</span><input name="subject" required></label>
+        <label><span>หน่วยงาน</span><input name="agency"></label>
+        <label><span>สถานที่</span><input name="destination" required></label>
+        <label><span>อำเภอ</span><input name="district"></label>
+        <label><span>จังหวัด</span><input name="province"></label>
+        <label><span>วันที่เริ่ม</span><input name="dateStart" type="date"></label>
+        <label><span>วันที่สิ้นสุด</span><input name="dateEnd" type="date"></label>
+        <label><span>จำนวนคน</span><input name="totalPeople" type="number" min="1" value="1"></label>
+        <label><span>ยอดขอเบิก</span><input name="requestedAmount" type="number" min="0" required></label>
+        <label class="full"><span>วัตถุประสงค์</span><textarea name="purpose"></textarea></label>
+        <button class="btn primary full" type="submit">บันทึกคำขอไปราชการ</button>
+      </form>
+    `);
+    bindForm('travelForm', 'createTravelRequest', renderTravelRequests);
+  }).catch(showError);
+}
+
+function openReportForm() {
+  callServer('getProjects', {}).then((res) => {
+    const options = (res.projects || []).map(p => `<option value="${p.projectId}">${escapeHtml(p.projectCode)} - ${escapeHtml(p.projectName)}</option>`).join('');
+    openModal('รายงานผล นผ.ภข.04', `
+      <form id="reportForm" class="form-grid">
+        <label class="full"><span>โครงการ</span><select name="projectId" required>${options}</select></label>
+        <label class="full"><span>ผลการดำเนินงาน</span><textarea name="operationResult" required></textarea></label>
+        <label><span>จ่ายจริง</span><input name="actualPaid" type="number" min="0"></label>
+        <label><span>ข้อเสนอปีต่อไป</span><select name="nextYearSuggestion"><option>ควรดำเนินการต่อ</option><option>ควรดำเนินการต่อแต่ต้องปรับปรุง</option><option>ยกเลิกการดำเนินงานในปีต่อไป</option></select></label>
+        <label class="full"><span>คะแนนประเมิน 8 รายการ (คั่นด้วย comma)</span><input name="scoresText" value="4,4,4,4,4,4,4,4"></label>
+        <button class="btn primary full" type="submit">บันทึกรายงานผล</button>
+      </form>
+    `);
+    bindForm('reportForm', 'createProjectReport', renderReports, normalizeReportPayload);
+  }).catch(showError);
+}
+
+function openUserForm() {
+  openModal('เพิ่มผู้ใช้', `
+    <form id="userForm" class="form-grid">
+      <label><span>ชื่อ-สกุล</span><input name="fullName" required></label>
+      <label><span>UserName / Google Email</span><input name="UserName" required></label>
+      <label><span>รหัสผ่าน 8 หลัก</span><input name="password" required pattern="[0-9]{8}"></label>
+      <label><span>Email</span><input name="email" type="email"></label>
+      <label><span>ตำแหน่ง</span><input name="position"></label>
+      <label><span>กลุ่มงาน</span>${departmentSelect()}</label>
+      <label><span>Role</span><select name="role">${['ADMIN','PLAN','BUDGET','GROUP_HEAD','PROJECT_OWNER','EXECUTIVE_VIEWER'].map(r => `<option>${r}</option>`).join('')}</select></label>
+      <button class="btn primary full" type="submit">บันทึกผู้ใช้</button>
+    </form>
+  `);
+  bindForm('userForm', 'createUser', renderUsers);
+}
+
+function openSignedScanForm(refType, refId) {
+  openModal('อัปโหลดไฟล์สแกนฉบับลงนามแล้ว', `
+    <form id="scanForm" class="form-grid">
+      <label class="full"><span>ไฟล์ PDF/JPG/PNG</span><input name="file" type="file" accept="application/pdf,image/jpeg,image/png" required></label>
+      <input type="hidden" name="refType" value="${escapeHtml(refType)}">
+      <input type="hidden" name="refId" value="${escapeHtml(refId)}">
+      <button class="btn success full" type="submit">อัปโหลดไฟล์สแกน</button>
+    </form>
+  `);
+  document.getElementById('scanForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const file = event.target.file.files[0];
+    const base64 = await fileToBase64(file);
+    callServer('uploadSignedScan', { refType, refId, fileName: file.name, mimeType: file.type, base64 }).then(() => {
+      showToast('success', 'อัปโหลดไฟล์สแกนสำเร็จ');
+      closeModal();
+      navigate(appState.currentSection);
+    }).catch(showError);
+  });
+}
+
+function bindForm(formId, serverFn, afterSave, normalizer) {
+  document.getElementById(formId).addEventListener('submit', (event) => {
+    event.preventDefault();
+    let data = Object.fromEntries(new FormData(event.target).entries());
+    if (normalizer) data = normalizer(data);
+    showLoading('กำลังบันทึกข้อมูล...');
+    callServer(serverFn, data).then(() => {
+      hideLoading();
+      showToast('success', 'บันทึกข้อมูลสำเร็จ');
+      closeModal();
+      afterSave();
+    }).catch((err) => { hideLoading(); showError(err); });
+  });
+}
+
+function normalizeItemsPayload(data) {
+  data.items = String(data.itemsText || '').split('\n').filter(Boolean).map(line => {
+    const parts = line.split(',');
+    const unitPrice = Number(parts[1] || 0);
+    const quantity = Number(parts[2] || 0);
+    return { itemName: parts[0] || '', unitPrice, quantity, unitName: parts[3] || '', totalPrice: unitPrice * quantity };
+  });
+  delete data.itemsText;
+  return data;
+}
+
+function normalizeReportPayload(data) {
+  data.scores = String(data.scoresText || '').split(',').map(Number).filter(n => !isNaN(n));
+  delete data.scoresText;
+  return data;
+}
+
+function processApproval(type, id, status, action) {
+  let fn = '';
+  const payload = { id, requestId: id, travelId: id, reportId: id };
+  if (action === 'return') {
+    fn = type === 'Travel' ? 'returnTravelRequest' : type === 'Activity' ? 'returnActivityRequest' : 'updateProjectReport';
+    payload.reason = prompt('เหตุผลการส่งกลับแก้ไข') || '';
+    if (type === 'Report') payload.status = 'RETURNED';
+  } else if (type === 'Activity') {
+    fn = status === 'GROUP_APPROVED' || status === 'PLAN_REVIEW' ? 'deductBudgetForActivity' : 'approveActivityByGroupHead';
+  } else if (type === 'Travel') {
+    fn = status === 'GROUP_APPROVED' || status === 'PLAN_REVIEW' ? 'deductBudgetForTravel' : 'approveTravelByGroupHead';
+  } else if (type === 'Report') {
+    if (status === 'OWNER_SUBMITTED') {
+      fn = 'recordActualBudget';
+      payload.actualPaid = prompt('กรอกยอดจ่ายจริง') || '0';
+    } else if (status === 'BUDGET_ACTUAL_RECORDED') {
+      fn = 'acknowledgeReportByGroupHead';
+    } else {
+      fn = 'acknowledgeReportByPlan';
+    }
+  }
+  if (!fn) return;
+  callServer(fn, payload)
+    .then(() => { showToast('success', 'ดำเนินการสำเร็จ'); renderApprovals(); })
+    .catch(showError);
+}
+
+function callServer(functionName, payload) {
+  payload = payload || {};
+  payload.auth = {
+    userId: currentUser && currentUser.userId,
+    sessionToken: currentUser && currentUser.sessionToken
+  };
+  return new Promise((resolve, reject) => {
+    google.script.run
+      .withSuccessHandler(resolve)
+      .withFailureHandler(reject)[functionName](payload);
+  });
+}
+
+function showLoading(message) {
+  document.getElementById('loadingText').textContent = message || 'กำลังประมวลผล...';
+  document.getElementById('loadingOverlay').classList.remove('hidden');
+}
+function hideLoading() { document.getElementById('loadingOverlay').classList.add('hidden'); }
+function showToast(type, message) {
+  const toast = document.createElement('div');
+  toast.className = `toast ${type || 'info'}`;
+  toast.textContent = message || '';
+  document.getElementById('toastHost').appendChild(toast);
+  setTimeout(() => toast.remove(), 4200);
+}
+function confirmDialog(message) { return window.confirm(message); }
+function openModal(title, html) {
+  document.getElementById('modalTitle').textContent = title;
+  document.getElementById('modalBody').innerHTML = html;
+  document.getElementById('modalRoot').classList.remove('hidden');
+  if (window.lucide) lucide.createIcons();
+}
+function closeModal() { document.getElementById('modalRoot').classList.add('hidden'); }
+function showManualLogin(message) {
+  showLoginStatus(message || 'ไม่พบผู้ใช้ในระบบ กรุณาเข้าสู่ระบบด้วยชื่อผู้ใช้และรหัสผ่าน');
+  document.getElementById('manualLoginForm').classList.remove('hidden');
+}
+function showLoginStatus(message) { document.getElementById('autoLoginStatus').textContent = message || ''; }
+function showError(err) { showToast('error', err && err.message ? err.message : String(err)); }
+function setContent(html) { document.getElementById('content').innerHTML = html; if (window.lucide) lucide.createIcons(); }
+function emptyState(text) { return `<div class="empty-state">${escapeHtml(text)}</div>`; }
+function departmentSelect() {
+  return `<select name="departmentId" required><option value="">เลือกกลุ่มงาน</option>${(appState.departments || []).map(d => `<option value="${d.departmentId}" data-code="${d.departmentCode}" data-name="${escapeHtml(d.departmentName)}">${escapeHtml(d.departmentCode)} - ${escapeHtml(d.departmentName)}</option>`).join('')}</select>`;
+}
+function filterCurrentTable(keyword) {
+  keyword = String(keyword || '').toLowerCase();
+  document.querySelectorAll('table[data-filterable] tbody tr').forEach(row => {
+    row.style.display = row.textContent.toLowerCase().includes(keyword) ? '' : 'none';
+  });
+}
+function formatMoney(value) { return Number(value || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function statusClass(value) {
+  value = String(value || '');
+  if (value.includes('READY') || value.includes('APPROVED') || value.includes('ACK') || value.includes('UPLOADED')) return 'ready approved';
+  if (value.includes('RETURN') || value.includes('CANCEL')) return 'returned';
+  return 'pending';
+}
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[char]));
+}
+function getSectionSubtitle(sectionName) {
+  const map = {
+    dashboard: 'ภาพรวมโครงการ งบประมาณ งานรอตรวจ และเอกสารกระดาษ',
+    projects: 'กำหนดโครงการ งบประมาณ เจ้าของโครงการ และไฟล์แผน',
+    activityRequests: 'สร้าง ตรวจสอบ ตัดงบ และสร้าง PDF นผ.ภข.03',
+    travelRequests: 'จัดการคำขอไปราชการพร้อมค่าใช้จ่ายและ PDF นผ.ภข.06',
+    reports: 'รายงานผลโครงการ ประเมินผล บันทึกจ่ายจริง และ PDF นผ.ภข.04',
+    approvals: 'อนุมัติออนไลน์ถึงงานนโยบายและแผนเท่านั้น',
+    paperTracking: 'ติดตามการเดินเอกสารกระดาษและไฟล์สแกนฉบับลงนาม',
+    information: 'สารสนเทศโครงการ งบประมาณ สถานะ PDF และไฟล์สแกน',
+    regulations: 'ระเบียบ คู่มือ แบบฟอร์ม และเอกสารงานนโยบายและแผน'
+  };
+  return map[sectionName] || 'ระบบบริหารโครงการ โรงเรียนภูเขียว';
+}
+function copyText(text) {
+  navigator.clipboard.writeText(text || '').then(() => showToast('success', 'คัดลอกลิงก์แล้ว'));
+}
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+</script>

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ระบบบริหารโครงการตามแผนปฏิบัติการประจำปี โรงเรียนภูเขียว</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@300;400;500;600;700&family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <?!= include('Css'); ?>
+</head>
+<body>
+  <script>
+    const BOOTSTRAP_USER_EMAIL = "<?= userEmail ?>";
+  </script>
+
+  <div id="loadingOverlay" class="loading-overlay hidden">
+    <div class="spinner"></div>
+    <p id="loadingText">กำลังประมวลผล...</p>
+  </div>
+
+  <div id="toastHost" class="toast-host"></div>
+
+  <main id="loginView" class="login-view">
+    <section class="login-panel">
+      <div class="brand-mark">ภข</div>
+      <h1>ระบบบริหารโครงการตามแผนปฏิบัติการประจำปี</h1>
+      <p>โรงเรียนภูเขียว</p>
+      <div id="autoLoginStatus" class="login-status">กำลังตรวจสอบบัญชี Google...</div>
+      <form id="manualLoginForm" class="login-form hidden">
+        <label>
+          <span>ชื่อผู้ใช้ / Google Email</span>
+          <input id="loginUsername" type="text" autocomplete="username" required>
+        </label>
+        <label>
+          <span>รหัสผ่าน 8 หลัก</span>
+          <input id="loginPassword" type="password" inputmode="numeric" pattern="[0-9]{8}" autocomplete="current-password" required>
+        </label>
+        <button class="btn primary full" type="submit">เข้าสู่ระบบ</button>
+      </form>
+    </section>
+  </main>
+
+  <div id="appView" class="app-shell hidden">
+    <aside id="sidebar" class="sidebar"></aside>
+    <div class="app-main">
+      <header class="topbar">
+        <button id="sidebarToggle" class="icon-btn mobile-only" type="button" aria-label="เปิดเมนู"><i data-lucide="menu"></i></button>
+        <div class="topbar-title">
+          <strong>ระบบบริหารโครงการตามแผนปฏิบัติการประจำปี</strong>
+          <span id="breadcrumb">Dashboard</span>
+        </div>
+        <div class="topbar-actions">
+          <div id="userChip" class="user-chip"></div>
+          <button class="btn ghost" type="button" onclick="logout()"><i data-lucide="log-out"></i>ออกจากระบบ</button>
+        </div>
+      </header>
+
+      <section class="hero">
+        <div>
+          <p class="eyebrow">งานนโยบายและแผน</p>
+          <h2 id="heroTitle">ระบบบริหารโครงการ โรงเรียนภูเขียว</h2>
+          <p id="heroSubtitle">ติดตามคำขอ งบประมาณ PDF และเอกสารกระดาษในที่เดียว</p>
+        </div>
+        <div id="heroActions" class="hero-actions"></div>
+      </section>
+
+      <section id="content" class="content"></section>
+
+      <footer class="footer">
+        โรงเรียนภูเขียว · ระบบออนไลน์อนุมัติถึงงานนโยบายและแผน จากนั้นดำเนินเอกสารกระดาษตามขั้นตอนราชการ
+      </footer>
+    </div>
+  </div>
+
+  <div id="modalRoot" class="modal-root hidden">
+    <div class="modal-backdrop" onclick="closeModal()"></div>
+    <section class="modal-panel">
+      <header class="modal-header">
+        <h3 id="modalTitle">รายละเอียด</h3>
+        <button class="icon-btn" type="button" onclick="closeModal()" aria-label="ปิด"><i data-lucide="x"></i></button>
+      </header>
+      <div id="modalBody" class="modal-body"></div>
+    </section>
+  </div>
+
+  <?!= include('Js'); ?>
+</body>
+</html>
+
