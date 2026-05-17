@@ -1,0 +1,12 @@
+nane: Deploy to Google Apps Script on:
+push:
+branches: [ main |
+jobs:
+deploy: rons-on:
+ubuntu-Latest
+steps:
+- uses:
+actions/checkout@v4
+- uses: google/clasp-action@v2 with:
+command: push
+scriptid: Si secrets.SCRIPT_ID ))
